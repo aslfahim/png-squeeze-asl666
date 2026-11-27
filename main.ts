@@ -16,9 +16,9 @@
 //     PLUS a surcharge on every non-zero alpha delta, because alpha is
 //     usually flat or a sharp mask, so the filter that zeroes the alpha
 //     channel (Up / None) should win even when Paeth wins the RGB part.
-//     Plain min-sum, fewest-distinct-byte-pairs and per-row brute-force
-//     (each filter's row compressed after the 32 KiB written before it)
-//     plans are screened beside it; the smallest zlib stream wins.
+//     Plain min-sum and fewest-distinct-byte-pairs plans are screened
+//     beside it, plus the unfiltered plan (on noisy alpha captures no
+//     filter at all beats every filter); the smallest zlib stream wins.
 //   * zlib level 9, several strategies, smallest kept; deterministic:
 //     fixed work, no clock, no randomness.
 //
@@ -466,31 +466,20 @@ function hybridCost(row, bpp) {
 // None — the Paeth/Up hybrid's identity.
 const HYBRID_ORDER = [4, 2, 1, 3, 0];
 
-// The brute-force cost's context: how many bytes written before a row a
-// row's trials are compressed after (same idea as the scale compressor's
-// brute-force filter choice).
-const BRUTE_CONTEXT = 32768;
-const BRUTE_OPTS = { level: 4, memLevel: 9 };
-const BRUTE_OPTS_DICT = { level: 4, memLevel: 9, dictionary: new Uint8Array(0) };
-
 // Build every plan's filtered raw data for one form in a single pass:
 //   plans: 'hybrid' (channel-separated cost), 'minsum' (plain sum |signed|,
 //          lowest filter type on a tie), 'pairs' (fewest distinct pairs),
-//          'brute' (each row the filter whose zlib stream, compressed after
-//          the 32 KiB written before it, is smallest), 'none' (filter 0).
+//          'none' (filter 0 on every row).
 // Returns an array of { plan, data }.
 function buildPlans(samples, bpp, planNames) {
   const stride = W * bpp;
   const raws = planNames.map(() => new Uint8Array(H * (stride + 1)));
   const trial = Array.from({ length: 5 }, () => new Uint8Array(stride));
-  const trialFull = Array.from({ length: 5 }, () => new Uint8Array(stride + 1));
   const seen = new Uint32Array(65536);
   let stamp = 0;
   const hasHybrid = planNames.includes('hybrid');
   const hasMinsum = planNames.includes('minsum');
   const hasPairs = planNames.includes('pairs');
-  const hasBrute = planNames.includes('brute');
-  const bruteIdx = planNames.indexOf('brute');
   for (let y = 0; y < H; y++) {
     const cur = samples.subarray(y * stride, (y + 1) * stride);
     const prev = y === 0 ? null : samples.subarray((y - 1) * stride, y * stride);
@@ -539,37 +528,10 @@ function buildPlans(samples, bpp, planNames) {
         }
       }
     }
-    // Brute pick: each filter's row, compressed at level 4 after the 32 KiB
-    // of this plan's raw data written before it; the smallest stream wins.
-    let bruteType = 0;
-    if (hasBrute) {
-      const bruteRaw = raws[bruteIdx];
-      // No dictionary on the first row; the 32 KiB before it after that.
-      const opts = at === 0 ? BRUTE_OPTS : BRUTE_OPTS_DICT;
-      if (at !== 0) BRUTE_OPTS_DICT.dictionary = bruteRaw.subarray(Math.max(0, at - BRUTE_CONTEXT), at);
-      let bestLen = Infinity;
-      for (let t = 0; t < 5; t++) {
-        trialFull[t][0] = t;
-        trialFull[t].set(trial[t], 1);
-        const len = deflateSync(trialFull[t], opts).length;
-        if (len < bestLen) {
-          bestLen = len;
-          bruteType = t;
-        }
-      }
-    }
     for (let p = 0; p < planNames.length; p++) {
       const plan = planNames[p];
       const type =
-        plan === 'hybrid'
-          ? hybridType
-          : plan === 'minsum'
-            ? minsumType
-            : plan === 'pairs'
-              ? pairsType
-              : plan === 'brute'
-                ? bruteType
-                : 0;
+        plan === 'hybrid' ? hybridType : plan === 'minsum' ? minsumType : plan === 'pairs' ? pairsType : 0;
       const raw = raws[p];
       raw[at] = type;
       raw.set(trial[type], at + 1);
@@ -616,9 +578,7 @@ function encodeImage(rgba) {
   let second = null;
   for (const form of forms) {
     const planNames =
-      form.colourType === 3
-        ? ['hybrid', 'minsum', 'brute', 'none']
-        : ['hybrid', 'minsum', 'pairs', 'brute', 'none'];
+      form.colourType === 3 ? ['hybrid', 'minsum', 'none'] : ['hybrid', 'minsum', 'pairs', 'none'];
     const plans = buildPlans(form.samples, form.bpp, planNames);
     const overhead = chunkBytes(form);
     for (const { plan, data } of plans) {
