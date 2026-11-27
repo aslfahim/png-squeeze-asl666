@@ -24,8 +24,8 @@ writes `/output/<id>/image.png`, lossless, as small as it can:
   is usually flat or a sharp mask, so the filter that zeroes the alpha
   channel (Up / None) must be able to beat Paeth even when Paeth wins RGB.
   Plain min-sum and fewest-distinct-byte-pairs plans are screened beside it.
-- **zlib** — every candidate is screened at level 6; the winner is
-  re-compressed at level 9 under four strategies and the smallest file wins.
+- **zlib** — every candidate is screened at level 6; the two best are
+  re-compressed at level 9 under three strategies and the smallest file wins.
 
 Deterministic: fixed work, no clock, no randomness — two runs write the
 same bytes. The whole set runs well inside the 60 s wall.
